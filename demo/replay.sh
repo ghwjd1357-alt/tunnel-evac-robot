@@ -45,7 +45,7 @@ case "${1:-}" in
     unset FASTRTPS_DEFAULT_PROFILES_FILE
     read -r SW SH < <(python3 -c "import tkinter as t; r=t.Tk(); print(r.winfo_screenwidth(), r.winfo_screenheight()); r.destroy()")
     cfg="$RUNS_DIR/.replay.rviz"
-    sed -e "s/__W__/$((SW / 2))/" -e "s/__H__/$((SH - 80))/" -e "s/__X__/0/" -e "s/__Y__/0/" -e "s/__S__/$((SW / 2 / 8))/" \
+    sed -e "s/__W__/$((SW / 2))/" -e "s/__H__/$((SH - 80))/" -e "s/__X__/0/" -e "s/__Y__/0/" -e "s/__S__/$(((SH - 80) / 8))/" \
       "$DEMO_DIR/demo.rviz" > "$cfg"
     pids=()
     cleanup() { kill "${pids[@]}" 2>/dev/null; wait 2>/dev/null; }
