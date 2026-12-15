@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""시연용 한 줄 무장 — 무장 4단계를 스크립트가 대신 밟는다 (텀프로젝트 시연 12-17).
+
+사용 (젯슨에서, agent 가 떠 있고 E-stop 이 풀린 상태):
+    python3 demo_arm.py            # 무장만 한다
+    python3 demo_arm.py go         # 무장 → 0.10 m/s 로 바퀴를 돌린다. Ctrl+C = 명령 끊기(워치독 시연)
+    python3 demo_arm.py go 0.08    # 속도 지정 (상한 0.12)
+    python3 demo_arm.py off        # 무장 해제
+
+무장 4단계 (정본 = docs/REAL_ROBOT_VALUES.md §1-f · 펌웨어 rearm_gate.h)
+    ① 0 명령을 0.5초 넘게 끊김 없이 보낸다     → z=1 READY
+    ② /drive/enable true 서비스를 부른다       → z=3 PENDING (아직 무장 아님)
+    ③ 0.5초 동안 비영 명령을 보내지 않는다      → z=2 ARMED, /drive/enabled = true
+    ④ 그 뒤에 주행 명령
+
+/drive/diag (geometry_msgs/Vector3, 1초에 1번)
+    x = 서비스 호출 수 · y = 최근 사건 번호 · z = 상태
+    z: 0 DISARMED / 1 READY / 2 ARMED / 3 PENDING / 4 ARMING
+
+🔴 Ctrl+C 를 누르면 이 스크립트는 **0 명령도 보내지 않고 그냥 멈춘다.**
+   그래야 펌웨어 워치독(명령이 0.5초 끊기면 정지)이 바퀴를 세우는 장면이 된다.
+   그 대신 E-stop 담당자가 버튼을 잡고 있어야 한다.
+
+저장소의 다른 파일을 부르지 않는다 — 이 파일 하나만 젯슨에 복사해서 쓴다.
+"""
+
+import sys
+import time
+
+import rclpy
+from geometry_msgs.msg import Twist, Vector3
+from nav_msgs.msg import Odometry
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from rclpy.signals import SignalHandlerOptions
+from std_msgs.msg import Bool
+from std_srvs.srv import SetBool
+
+SPEED_DEFAULT = 0.10   # [m/s] 시연 기본 속도
+SPEED_MAX = 0.12       # [m/s] 실차 실험 기본선 (TERM_PROJECT §7) — 이보다 빠르게는 안 보낸다
+STOP_SPEED = 0.005     # [m/s] 이보다 느리면 "멈췄다"로 본다 (watchdog_report.py 판정선과 같은 5 mm/s)
+
+STATE_NAME = {0: "DISARMED(꺼짐)", 1: "READY(준비)", 2: "ARMED(무장)",
+              3: "PENDING(대기)", 4: "ARMING(처리 중)"}
+EVENT_NAME = {0: "정상", 1: "E-stop 이 눌려 있음", 2: "0 명령 유지가 부족함",
+              3: "이미 무장(또는 진행 중)", 4: "E-stop 으로 풀림",
+              5: "이상한 명령값(NaN)", 6: "무장 전에 주행 명령이 들어옴",
+              7: "펌웨어 시간 초과", 8: "응답 전송 실패"}
+
+
+class DemoArm(Node):
+    def __init__(self):
+        super().__init__("demo_arm")
+        self.pub = self.create_publisher(Twist, "/cmd_vel", 10)
+        self.cli = self.create_client(SetBool, "/drive/enable")
+        self.diag = None       # 마지막 (x, y, z)
+        self.enabled = None    # 마지막 /drive/enabled
+        self.estop = None      # 마지막 /estop/state (true = 눌림)
+        self.odom = []         # (시각, 실제 속도) — 워치독 정지 시간 계산용
+        self.create_subscription(Vector3, "/drive/diag", self._diag, qos_profile_sensor_data)
+        self.create_subscription(Bool, "/drive/enabled", self._en, qos_profile_sensor_data)
+        self.create_subscription(Bool, "/estop/state", self._estop, qos_profile_sensor_data)
+        self.create_subscription(Odometry, "/odom", self._odom, qos_profile_sensor_data)
+
+    # ── 받은 값 저장 ──
+    def _diag(self, m):
+        self.diag = (int(m.x), int(m.y), int(m.z))
+
+    def _en(self, m):
+        self.enabled = bool(m.data)
+
+    def _estop(self, m):
+        self.estop = bool(m.data)
+
+    def _odom(self, m):
+        self.odom.append((time.monotonic(), m.twist.twist.linear.x))
+
+    # ── 도우미 ──
+    def state(self):
+        return self.diag[2] if self.diag else -1
+
+    def pump(self, sec):
+        """sec 초 동안 메시지만 받는다 (명령은 안 보낸다)."""
+        end = time.monotonic() + sec
+        while time.monotonic() < end:
+            rclpy.spin_once(self, timeout_sec=0.05)
+
+    def send(self, vx, sec, hz=20.0):
+        """sec 초 동안 vx 명령을 hz 번/초로 보낸다."""
+        msg = Twist()
+        msg.linear.x = float(vx)
+        end = time.monotonic() + sec
+        while time.monotonic() < end:
+            self.pub.publish(msg)
+            rclpy.spin_once(self, timeout_sec=1.0 / hz)
+
+    def call(self, value):
+        """/drive/enable 서비스를 부르고 응답을 돌려준다 (실패하면 None)."""
+        if not self.cli.wait_for_service(timeout_sec=5.0):
+            return None
+        req = SetBool.Request()
+        req.data = bool(value)
+        fut = self.cli.call_async(req)
+        rclpy.spin_until_future_complete(self, fut, timeout_sec=5.0)
+        return fut.result()
+
+    def wait_for(self, check, sec):
+        """check() 가 참이 될 때까지 최대 sec 초 기다린다."""
+        end = time.monotonic() + sec
+        while time.monotonic() < end:
+            if check():
+                return True
+            rclpy.spin_once(self, timeout_sec=0.05)
+        return check()
+
+    def show(self):
+        if not self.diag:
+            return "진단값 없음"
+        x, y, z = self.diag
+        return "z=%d %s · y=%d %s · 서비스 호출 %d회 · enabled=%s" % (
+            z, STATE_NAME.get(z, "?"), y, EVENT_NAME.get(y, "?"), x, self.enabled)
+
+
+def arm(node):
+    """무장 4단계. 성공하면 True."""
+    # 0) 펌웨어가 보이는가 — /drive/diag 는 1초에 1번이라 넉넉히 기다린다
+    if not node.wait_for(lambda: node.diag is not None and node.estop is not None, 4.0):
+        print("❌ /drive/diag 가 안 온다 → agent 가 떠 있는지, Teensy USB 가 꽂혔는지 본다")
+        return False
+    if node.estop:
+        print("❌ E-stop 이 눌려 있다 → 해제하고 다시 실행")
+        return False
+    if node.state() == 2:
+        print("✅ 이미 무장돼 있다 · " + node.show())
+        return True
+
+    for attempt in (1, 2):
+        # ① 0 명령 1.5초 (펌웨어는 0.5초 필요 — 여유를 둔다) → READY
+        print("① 0 명령 보내는 중 (1.5초)...")
+        node.send(0.0, 1.5)
+        # ② 서비스 호출
+        print("② /drive/enable true 호출")
+        res = node.call(True)
+        if res is None:
+            print("❌ /drive/enable 서비스가 응답하지 않는다 → 🔴 E-stop 을 누르고 agent 를 확인한다")
+            return False
+        if not res.success:
+            node.pump(1.2)   # 거절 이유(y)가 진단값에 실릴 때까지 1초 기다린다
+            print("   거절됨: %s · %s" % (res.message, node.show()))
+            if attempt == 1:
+                print("   한 번 더 시도한다")
+                continue
+            return False
+        # ③ 0.5초 장벽 — 비영 명령을 보내면 안 된다. 1.5초 기다린다
+        print("③ 장벽 대기 (1.5초)...")
+        node.pump(1.5)
+        if node.wait_for(lambda: node.state() == 2 and node.enabled, 2.5):
+            print("✅ 무장 완료 · " + node.show())
+            return True
+        print("❌ 서비스는 성공했는데 무장 상태가 안 보인다 · " + node.show())
+        return False
+    return False
+
+
+def go(node, speed):
+    """speed 로 바퀴를 돌린다. Ctrl+C = 명령 끊기 → 워치독 정지 시간을 잰다."""
+    print("▶ %.2f m/s 주행 명령 중 — Ctrl+C 를 누르면 명령을 끊는다 (0 명령도 안 보낸다)" % speed)
+    msg = Twist()
+    msg.linear.x = float(speed)
+    last_print = 0.0
+    try:
+        while True:
+            node.pub.publish(msg)
+            rclpy.spin_once(node, timeout_sec=0.05)
+            now = time.monotonic()
+            if node.state() != 2:
+                # E-stop 등으로 무장이 풀렸다 — 더 보내도 펌웨어가 무시하지만 깔끔하게 끝낸다
+                print("\n⏹ 무장이 풀렸다 · " + node.show())
+                print("   다시 돌리려면 E-stop 해제 후 이 명령을 다시 실행")
+                return
+            if now - last_print >= 0.5 and node.odom:
+                print("\r   명령 %.3f · 실제 %.3f m/s   " % (speed, node.odom[-1][1]),
+                      end="", flush=True)
+                last_print = now
+    except KeyboardInterrupt:
+        pass
+    t_cut = time.monotonic()
+    print("\n✂ 명령 끊음 — 펌웨어 워치독이 세우는지 본다...")
+    node.pump(2.0)
+    after = [(t - t_cut, v) for t, v in node.odom if t >= t_cut]
+    stopped = None
+    for i, (dt, v) in enumerate(after):
+        if all(abs(w) < STOP_SPEED for _, w in after[i:]):
+            stopped = dt
+            break
+    if stopped is None:
+        print("🔴 2초가 지나도 멈췄다고 볼 수 없다 → E-stop!")
+    else:
+        print("✅ 끊은 뒤 %.2f 초에 정지 (워치독 0.5초 + 바퀴가 서는 시간)" % stopped)
+    print("   " + node.show())
+
+
+def main():
+    args = sys.argv[1:]
+    mode = args[0] if args else "arm"
+    if mode not in ("arm", "go", "off"):
+        print(__doc__)
+        return 2
+    speed = SPEED_DEFAULT
+    if mode == "go" and len(args) > 1:
+        speed = float(args[1])
+        if not 0.0 < speed <= SPEED_MAX:
+            print("❌ 속도는 0 초과 %.2f 이하만 받는다 (실차 기본선)" % SPEED_MAX)
+            return 2
+
+    # Ctrl+C 를 rclpy 가 아니라 이 스크립트가 받게 한다 (끊은 뒤에도 /odom 을 계속 읽기 위해)
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    node = DemoArm()
+    try:
+        if mode == "off":
+            node.pump(1.5)
+            res = node.call(False)
+            if res is None:
+                print("❌ 서비스 응답 없음 → E-stop 으로 세운다")
+                return 1
+            node.pump(1.2)
+            print("⏹ 해제 %s · %s" % ("성공" if res.success else "실패", node.show()))
+            return 0 if res.success else 1
+        if not arm(node):
+            return 1
+        if mode == "go":
+            go(node, speed)
+        return 0
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
