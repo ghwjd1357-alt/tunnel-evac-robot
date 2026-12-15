@@ -96,8 +96,8 @@ class Check(Node):
         return time.time() - stamp
 
     def nav2_ready(self):
-        names = [n for n, _ in self.get_topic_names_and_types()]
-        return "/navigate_to_pose/_action/status" in names
+        # 이름만 보면 안 된다 — 관제 웹(rosbridge)이 구독만 해도 이름이 생긴다. 보내는 쪽이 있어야 Nav2 다
+        return self.count_publishers("/navigate_to_pose/_action/status") > 0
 
     def cmd_publishers(self):
         return sorted({i.node_name for i in self.get_publishers_info_by_topic("/cmd_vel")})

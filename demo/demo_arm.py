@@ -25,6 +25,7 @@
 저장소의 다른 파일을 부르지 않는다 — ~/demo 폴더째 젯슨에 복사해서 쓴다.
 """
 
+import math
 import os
 import sys
 import time
@@ -41,7 +42,7 @@ from std_srvs.srv import SetBool
 SPEED_DEFAULT = 0.20   # [m/s] 시연 기본 속도 (사용자 12-16 — Nav2 주행 최고 속도와 같다)
 SPEED_MAX = 0.20       # [m/s] Nav2 nav2_params_real_db.yaml max_velocity 와 같은 상한 — 이보다 빠르게는 안 보낸다
 RUNS_DIR = os.path.expanduser("~/demo_runs")
-STOP_SPEED = 0.005     # [m/s] 이보다 느리면 "멈췄다"로 본다 (watchdog_report.py 판정선과 같은 5 mm/s)
+ODOM_WHEEL_BASE = 0.859  # [m] 펌웨어 ODOM_WHEEL_BASE 와 같은 값 (왼쪽/오른쪽 거리 풀기용)
 
 STATE_NAME = {0: "DISARMED(꺼짐)", 1: "READY(준비)", 2: "ARMED(무장)",
               3: "PENDING(대기)", 4: "ARMING(처리 중)"}
@@ -59,7 +60,8 @@ class DemoArm(Node):
         self.diag = None       # 마지막 (x, y, z)
         self.enabled = None    # 마지막 /drive/enabled
         self.estop = None      # 마지막 /estop/state (true = 눌림)
-        self.odom = []         # (시각, 실제 속도) — 워치독 정지 시간 계산용
+        self.odom = []         # (시각, 실제 속도) — 화면 표시·CSV 용 (펌웨어 필터를 거쳐 조금 늦다)
+        self.pose = []         # (시각, x, y, yaw) — 정지 시간·왼쪽/오른쪽 비교용 (필터 없음)
         self.create_subscription(Vector3, "/drive/diag", self._diag, qos_profile_sensor_data)
         self.create_subscription(Bool, "/drive/enabled", self._en, qos_profile_sensor_data)
         self.create_subscription(Bool, "/estop/state", self._estop, qos_profile_sensor_data)
@@ -76,7 +78,11 @@ class DemoArm(Node):
         self.estop = bool(m.data)
 
     def _odom(self, m):
-        self.odom.append((time.monotonic(), m.twist.twist.linear.x))
+        now = time.monotonic()
+        self.odom.append((now, m.twist.twist.linear.x))
+        p = m.pose.pose
+        self.pose.append((now, p.position.x, p.position.y,
+                          2.0 * math.atan2(p.orientation.z, p.orientation.w)))
 
     # ── 도우미 ──
     def state(self):
@@ -165,6 +171,43 @@ def arm(node):
     return False
 
 
+def side_distance(pose, t0, t1):
+    """t0~t1 동안 왼쪽·오른쪽 바퀴가 간 거리 [m]. /odom 위치를 거꾸로 풀어 구한다."""
+    left = right = 0.0
+    for a, b in zip(pose, pose[1:]):
+        if a[0] < t0 or b[0] > t1:
+            continue
+        dyaw = math.atan2(math.sin(b[3] - a[3]), math.cos(b[3] - a[3]))
+        head = a[3] + dyaw / 2.0
+        ds = (b[1] - a[1]) * math.cos(head) + (b[2] - a[2]) * math.sin(head)
+        left += ds - dyaw * ODOM_WHEEL_BASE / 2.0
+        right += ds + dyaw * ODOM_WHEEL_BASE / 2.0
+    return left, right
+
+
+def stop_time(pose, t_cut):
+    """명령을 끊은 뒤 멈추기까지 [s]. 못 멈췄거나 원래 안 움직였으면 None.
+
+    /odom 의 속도 값은 펌웨어 필터 때문에 약 0.5초 늦게 0 이 된다 → 움직인 거리로 다시 계산한다.
+    멈춤 = 끊기 직전 속도의 5 % 미만 (보고서 6장 워치독 표와 같은 기준).
+    """
+    def speed(a, b):
+        return math.hypot(b[1] - a[1], b[2] - a[2]) / max(b[0] - a[0], 1e-6)
+    before = [p for p in pose if t_cut - 0.5 <= p[0] <= t_cut]
+    if len(before) < 5:
+        return None
+    cruise = speed(before[0], before[-1])
+    if cruise < 0.02:
+        return None
+    k = 2                                     # 표본 2칸(약 0.04초) 동안 간 거리로 속도를 낸다
+    after = [p for p in pose if p[0] >= t_cut]
+    v = [((a[0] + b[0]) / 2.0 - t_cut, speed(a, b)) for a, b in zip(after, after[k:])]
+    moving = [i for i, (_, s) in enumerate(v) if s >= 0.05 * cruise]
+    if not v or (moving and moving[-1] == len(v) - 1):
+        return None
+    return v[moving[-1] + 1][0] if moving else 0.0
+
+
 def save_run(node, speed, t_start, t_cut):
     """이번 회차를 CSV 로 남긴다 — 노트북에서 다시 보여 줄 때 쓴다."""
     os.makedirs(RUNS_DIR, exist_ok=True)
@@ -207,16 +250,15 @@ def go(node, speed):
     t_cut = time.monotonic()
     print("\n✂ 명령 끊음 — 펌웨어 워치독이 세우는지 본다...")
     node.pump(2.0)
-    after = [(t - t_cut, v) for t, v in node.odom if t >= t_cut]
-    stopped = None
-    for i, (dt, v) in enumerate(after):
-        if all(abs(w) < STOP_SPEED for _, w in after[i:]):
-            stopped = dt
-            break
+    stopped = stop_time(node.pose, t_cut)
     if stopped is None:
         print("🔴 2초가 지나도 멈췄다고 볼 수 없다 → E-stop!")
     else:
         print("✅ 끊은 뒤 %.2f 초에 정지 (워치독 0.5초 + 바퀴가 서는 시간)" % stopped)
+    left, right = side_distance(node.pose, t_start, t_cut)
+    print("   간 거리: 왼쪽 %.2f m · 오른쪽 %.2f m" % (left, right))
+    if max(left, right) > 0.2 and min(left, right) < 0.8 * max(left, right):
+        print("🔴 한쪽이 덜 세어졌다 → 엔코더 선(FL 10·11 / RL 12·20 / FR 14·15 / RR 16·17) 확인, 주행 금지")
     print("   " + node.show())
     save_run(node, speed, t_start, t_cut)
 

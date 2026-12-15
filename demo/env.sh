@@ -8,6 +8,8 @@
 # ROS 설정 (setup.bash 는 정의 안 된 변수를 읽어서 set -u 보다 먼저 불러야 한다)
 source /opt/ros/humble/setup.bash
 [ -f "$HOME/ros2_ws/install/setup.bash" ] && source "$HOME/ros2_ws/install/setup.bash"
+# 젯슨의 agent(micro_ros_agent)는 따로 ~/uros_ws 에 있다 — 안 부르면 "Package not found"
+[ -f "$HOME/uros_ws/install/local_setup.bash" ] && source "$HOME/uros_ws/install/local_setup.bash"
 
 DEMO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUNS_DIR="$HOME/demo_runs"          # 회차마다 저장되는 곳 (그래프 CSV·PNG, 주행 bag, 감시 기록)
