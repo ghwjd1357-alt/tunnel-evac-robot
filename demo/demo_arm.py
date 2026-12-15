@@ -3,8 +3,9 @@
 
 사용 (젯슨에서, agent 가 떠 있고 E-stop 이 풀린 상태):
     python3 demo_arm.py            # 무장만 한다
-    python3 demo_arm.py go         # 무장 → 0.10 m/s 로 바퀴를 돌린다. Ctrl+C = 명령 끊기(워치독 시연)
-    python3 demo_arm.py go 0.08    # 속도 지정 (상한 0.12)
+    python3 demo_arm.py go         # 무장 → 0.20 m/s 로 출발(스텝 응답). Ctrl+C = 명령 끊기(워치독 시연)
+    python3 demo_arm.py go 0.15    # 속도 지정 (상한 0.20)
+    → go 를 할 때마다 ~/demo_runs/step_<시각>.csv 로 저장 (t, 명령, 실측)
     python3 demo_arm.py off        # 무장 해제
 
 무장 4단계 (정본 = docs/REAL_ROBOT_VALUES.md §1-f · 펌웨어 rearm_gate.h)
@@ -21,9 +22,10 @@
    그래야 펌웨어 워치독(명령이 0.5초 끊기면 정지)이 바퀴를 세우는 장면이 된다.
    그 대신 E-stop 담당자가 버튼을 잡고 있어야 한다.
 
-저장소의 다른 파일을 부르지 않는다 — 이 파일 하나만 젯슨에 복사해서 쓴다.
+저장소의 다른 파일을 부르지 않는다 — ~/demo 폴더째 젯슨에 복사해서 쓴다.
 """
 
+import os
 import sys
 import time
 
@@ -36,8 +38,9 @@ from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import Bool
 from std_srvs.srv import SetBool
 
-SPEED_DEFAULT = 0.10   # [m/s] 시연 기본 속도
-SPEED_MAX = 0.12       # [m/s] 실차 실험 기본선 (TERM_PROJECT §7) — 이보다 빠르게는 안 보낸다
+SPEED_DEFAULT = 0.20   # [m/s] 시연 기본 속도 (사용자 12-16 — Nav2 주행 최고 속도와 같다)
+SPEED_MAX = 0.20       # [m/s] Nav2 nav2_params_real_db.yaml max_velocity 와 같은 상한 — 이보다 빠르게는 안 보낸다
+RUNS_DIR = os.path.expanduser("~/demo_runs")
 STOP_SPEED = 0.005     # [m/s] 이보다 느리면 "멈췄다"로 본다 (watchdog_report.py 판정선과 같은 5 mm/s)
 
 STATE_NAME = {0: "DISARMED(꺼짐)", 1: "READY(준비)", 2: "ARMED(무장)",
@@ -162,12 +165,27 @@ def arm(node):
     return False
 
 
+def save_run(node, speed, t_start, t_cut):
+    """이번 회차를 CSV 로 남긴다 — 노트북에서 다시 보여 줄 때 쓴다."""
+    os.makedirs(RUNS_DIR, exist_ok=True)
+    path = os.path.join(RUNS_DIR, "step_%s.csv" % time.strftime("%H%M%S"))
+    with open(path, "w") as f:
+        f.write("t,cmd,measured\n")   # t = 출발 명령 순간을 0 으로 한 초
+        for t, v in node.odom:
+            if t < t_start - 1.0:
+                continue
+            cmd = speed if t_start <= t < t_cut else 0.0
+            f.write("%.3f,%.3f,%.4f\n" % (t - t_start, cmd, v))
+    print("💾 저장: %s" % path)
+
+
 def go(node, speed):
     """speed 로 바퀴를 돌린다. Ctrl+C = 명령 끊기 → 워치독 정지 시간을 잰다."""
     print("▶ %.2f m/s 주행 명령 중 — Ctrl+C 를 누르면 명령을 끊는다 (0 명령도 안 보낸다)" % speed)
     msg = Twist()
     msg.linear.x = float(speed)
     last_print = 0.0
+    t_start = time.monotonic()
     try:
         while True:
             node.pub.publish(msg)
@@ -177,6 +195,8 @@ def go(node, speed):
                 # E-stop 등으로 무장이 풀렸다 — 더 보내도 펌웨어가 무시하지만 깔끔하게 끝낸다
                 print("\n⏹ 무장이 풀렸다 · " + node.show())
                 print("   다시 돌리려면 E-stop 해제 후 이 명령을 다시 실행")
+                node.pump(1.0)
+                save_run(node, speed, t_start, now)
                 return
             if now - last_print >= 0.5 and node.odom:
                 print("\r   명령 %.3f · 실제 %.3f m/s   " % (speed, node.odom[-1][1]),
@@ -198,6 +218,7 @@ def go(node, speed):
     else:
         print("✅ 끊은 뒤 %.2f 초에 정지 (워치독 0.5초 + 바퀴가 서는 시간)" % stopped)
     print("   " + node.show())
+    save_run(node, speed, t_start, t_cut)
 
 
 def main():
@@ -210,7 +231,7 @@ def main():
     if mode == "go" and len(args) > 1:
         speed = float(args[1])
         if not 0.0 < speed <= SPEED_MAX:
-            print("❌ 속도는 0 초과 %.2f 이하만 받는다 (실차 기본선)" % SPEED_MAX)
+            print("❌ 속도는 0 초과 %.2f 이하만 받는다 (Nav2 상한과 같다)" % SPEED_MAX)
             return 2
 
     # Ctrl+C 를 rclpy 가 아니라 이 스크립트가 받게 한다 (끊은 뒤에도 /odom 을 계속 읽기 위해)

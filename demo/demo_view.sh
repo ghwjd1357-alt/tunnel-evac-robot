@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# demo_view.sh — 노트북 시연 화면: 왼쪽 RViz(지도·라이다·경로) + 오른쪽 그래프(명령 vs 실측)
+#
+#   bash ~/demo/demo_view.sh       (노트북에서. 젯슨 스택이 떠 있어야 데이터가 온다)
+#   끝낼 때는 이 창에서 Ctrl+C — 두 창이 같이 닫힌다.
+#
+# 그래프는 회차마다 ~/demo_runs/live_<시각>_<step|nav>.csv/.png 로 자동 저장된다.
+source "$(dirname "$0")/env.sh"
+set -u
+
+# 화면 크기를 재서 RViz 를 왼쪽 절반에 놓는다 (그래프 창은 스스로 오른쪽 절반으로 간다)
+read -r SW SH < <(python3 -c "import tkinter as t; r=t.Tk(); print(r.winfo_screenwidth(), r.winfo_screenheight()); r.destroy()")
+cfg="$RUNS_DIR/.demo_view.rviz"
+sed -e "s/__W__/$((SW / 2))/" -e "s/__H__/$((SH - 80))/" -e "s/__X__/0/" -e "s/__Y__/0/" \
+  "$DEMO_DIR/demo.rviz" > "$cfg"
+
+echo "▶ 젯슨 토픽이 보이는지 확인 (5초)..."
+if timeout 5 ros2 topic list 2>/dev/null | grep -qx "/odom"; then
+  echo "🟢 /odom 이 보인다"
+else
+  echo "🔴 젯슨 토픽이 안 보인다 — 같은 핫스팟인가? 안 되면 양쪽에서 bash ~/demo/peers.sh <젯슨IP> <노트북IP>"
+  echo "   (그래도 창은 띄운다. 연결되면 자동으로 그려진다)"
+fi
+
+pids=()
+cleanup() { kill "${pids[@]}" 2>/dev/null; wait 2>/dev/null; }
+trap cleanup EXIT INT TERM
+rviz2 -d "$cfg" > "$RUNS_DIR/.rviz.log" 2>&1 &
+pids+=($!)
+python3 "$DEMO_DIR/live_plot.py" "$@" &
+pids+=($!)
+echo "▶ 화면 두 개를 띄웠다. 끝내려면 이 창에서 Ctrl+C"
+wait
