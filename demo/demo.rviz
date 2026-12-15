@@ -39,7 +39,7 @@ Visualization Manager:
       Head Length: 0.2
       Length: 0.3
       Line Style: Billboards
-      Line Width: 0.035
+      Line Width: 0.05
       Name: 계획 경로
       Offset:
         X: 0
@@ -157,10 +157,10 @@ Visualization Manager:
       Invert Z Axis: false
       Name: Current View
       Near Clip Distance: 0.009999999776482582
-      Scale: 90
+      Scale: __S__
       Target Frame: base_footprint
       Value: TopDownOrtho (rviz_default_plugins)
-      X: 1.5
+      X: 0
       Y: 0
     Saved: ~
 Window Geometry:

@@ -133,9 +133,18 @@ def main(argv=None):
         goal.pose.pose.orientation.z = qz
         goal.pose.pose.orientation.w = qw
 
-        send = node.client.send_goal_async(goal)
-        rclpy.spin_until_future_complete(node, send)
-        handle = send.result()
+        handle = None
+        for attempt in (1, 2, 3):
+            send = node.client.send_goal_async(goal)
+            rclpy.spin_until_future_complete(node, send, timeout_sec=5.0)
+            if send.done() and send.result() is not None:
+                handle = send.result()
+                break
+            # 12-15 복도: bt_navigator 가 "Failed to send goal response (timeout)" 을 남기고
+            # 응답도 주행도 없이 멈췄다 (한이음 예약 76 '첫 goal 유실'과 같은 모양) → 다시 보낸다.
+            # 앞의 것이 사실은 접수됐더라도 새 goal 이 같은 목표로 덮어쓰므로 해가 없다.
+            print("  ⚠ %d번째 전송: Nav2 응답 없음(5초) — 다시 보낸다" % attempt)
+            goal.pose.header.stamp = node.get_clock().now().to_msg()
         if handle is None or not handle.accepted:
             print("🔴 goal 이 거부됐다.")
             return 1

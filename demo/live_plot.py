@@ -38,7 +38,7 @@ import matplotlib.pyplot as plt                       # noqa: E402
 from matplotlib import font_manager                   # noqa: E402
 from matplotlib.animation import FuncAnimation        # noqa: E402
 
-WINDOW = 10.0        # [s] 화면에 보이는 시간 폭
+WINDOW = 7.0         # [s] 화면에 보이는 시간 폭 (--window 로 바꾼다). 왼쪽 끝 0 = 출발 명령 순간
 Y_MIN, Y_MAX = -0.02, 0.25
 CMD_HOLD = 0.3       # [s] 명령이 이만큼 안 오면 0 으로 본다
 RUN_END = 3.0        # [s] 비영 명령이 이만큼 없으면 회차 끝
@@ -172,6 +172,7 @@ def save_run(rows, kind, title_time):
             drawstyle="steps-post", label="명령 속도")
     ax.plot([r[0] for r in rows], [r[2] for r in rows], color=C_MEAS, lw=2.0, label="실제 속도 (엔코더)")
     ax.legend(loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=2, frameon=False, fontsize=12)
+    ax.set_xlim(left=0.0)                     # 0 = 출발 명령 순간
     fig.savefig(base + ".png", dpi=120, bbox_inches="tight")
     plt.close(fig)
     print("💾 회차 저장: %s.csv / .png" % base, flush=True)
@@ -195,6 +196,8 @@ class Live:
         self.save = save
         self.run_start = None
         self.last_nonzero = None
+        self.view_start = None   # 화면 시간축 0 = 이 회차 출발 명령 순간
+        self.view_end = None     # 회차가 끝나면 그 시점에서 그래프를 멈춰 둔다
         self.t0 = time.monotonic()
         sd = qos_profile_sensor_data   # best effort = 핫스팟에서 재전송으로 밀리지 않는다
         self.node.create_subscription(Twist, "/cmd_vel", self._cmd, sd)
@@ -219,6 +222,8 @@ class Live:
                 if self.run_start is None and (self.last_nonzero is None
                                                or t - self.last_nonzero > 1.5):
                     self.run_start = t
+                    self.view_start = t
+                    self.view_end = None
                 self.last_nonzero = t
 
     def _odom(self, m):
@@ -241,6 +246,7 @@ class Live:
                 return
             t_s, t_e = self.run_start - 1.0, now
             self.run_start = None
+            self.view_end = self.last_nonzero + 2.5   # 명령이 끊긴 뒤 2.5초(워치독 정지)까지 보이고 멈춤
             meas = [(t, v) for t, v in self.meas if t_s <= t <= t_e]
             cmds = [c for c in self.cmd if t_s <= c[0] <= t_e]
             times = [c[0] for c in self.cmd]
@@ -258,25 +264,36 @@ class Live:
         def update(_):
             now = time.monotonic()
             with self.lock:
-                cut = now - 120.0                     # 메모리는 2분치만 둔다
-                self.meas = [m for m in self.meas if m[0] > cut or (
-                    self.run_start and m[0] > self.run_start - 2)]
-                self.cmd = [c for c in self.cmd if c[0] > cut or (
-                    self.run_start and c[0] > self.run_start - 2)]
-                meas = [(t - now, v) for t, v in self.meas if now - t <= WINDOW]
-                ts = [-WINDOW + i * 0.02 for i in range(int(WINDOW / 0.02) + 1)]
+                cut = now - 120.0                     # 메모리는 2분치만 둔다 (보이는 회차는 남긴다)
+                keep = self.view_start - 2 if self.view_start else now
+                self.meas = [m for m in self.meas if m[0] > min(cut, keep)]
+                self.cmd = [c for c in self.cmd if c[0] > min(cut, keep)]
                 times = [c[0] for c in self.cmd]
-                cmdline = [(dt, self.cmd_at(now + dt, times)) for dt in ts]
-                last_meas = self.meas[-1][0] if self.meas else None
+                if self.view_start is None:
+                    meas, cmdline, el = [], [], 0.0
+                else:
+                    t_hi = self.view_end if self.view_end else now
+                    el = t_hi - self.view_start
+                    # 주행 중 = 최근 WINDOW 초를 따라감 · 끝나면 0 부터 전체 (출발 계단~정지가 한 화면)
+                    lo = 0.0 if self.view_end else max(0.0, el - WINDOW)
+                    meas = [(t - self.view_start, v) for t, v in self.meas
+                            if self.view_start + lo <= t <= t_hi]
+                    ts = [lo + i * 0.02 for i in range(int((el - lo) / 0.02) + 1)]
+                    cmdline = [(x, self.cmd_at(self.view_start + x, times)) for x in ts]
+                last_meas = self.meas[-1] if self.meas else None
+                cmd_now = self.cmd_at(now, times)
             l_meas.set_data([m[0] for m in meas], [m[1] for m in meas])
             l_cmd.set_data([c[0] for c in cmdline], [c[1] for c in cmdline])
-            ax.set_xlim(-WINDOW, 0)
-            if last_meas is None or now - last_meas > 2.0:
+            if self.view_end:
+                ax.set_xlim(0.0, max(WINDOW, el))
+            else:
+                ax.set_xlim(max(0.0, el - WINDOW), max(WINDOW, el))
+            if last_meas is None or now - last_meas[0] > 2.0:
                 note.set_text("데이터 없음 — 젯슨 연결 확인 (핫스팟 · peers.sh)")
                 value.set_text("")
             else:
                 note.set_text("")
-                value.set_text("명령 %.2f  ·  실제 %.2f m/s" % (cmdline[-1][1], meas[-1][1] if meas else 0.0))
+                value.set_text("명령 %.2f  ·  실제 %.2f m/s" % (cmd_now, last_meas[1]))
             self.maybe_finish_run()
             return l_cmd, l_meas, note, value
 
@@ -302,16 +319,20 @@ def replay(path, snap=None):
         return 1
     name = os.path.basename(path)
     fig, ax, l_cmd, l_meas, note, value = make_axes("다시 보기 — %s" % name)
-    t_first, t_last = rows[0][0], rows[-1][0]
-    ax.set_xlim(t_first, max(t_last, t_first + WINDOW))
+    t_last = rows[-1][0]
+    ax.set_xlim(0.0, WINDOW)                  # 0 = 출발 명령 순간 (저장 파일의 t 기준과 같다)
     note.set_text("다시 보기: %s" % name)
     arm_snapshot(fig, snap)
     note.set_color("#555555")
     start = time.monotonic()
 
     def update(_):
-        t_now = t_first + (time.monotonic() - start)       # 1배속
-        shown = [r for r in rows if r[0] <= t_now]
+        t_now = min(time.monotonic() - start, t_last)      # 1배속, 끝나면 멈춤
+        shown = [r for r in rows if 0.0 <= r[0] <= t_now]
+        if t_now >= t_last:
+            ax.set_xlim(0.0, max(WINDOW, t_last))            # 끝나면 전체
+        else:
+            ax.set_xlim(max(0.0, t_now - WINDOW), max(WINDOW, t_now))
         l_cmd.set_data([r[0] for r in shown], [r[1] for r in shown])
         l_meas.set_data([r[0] for r in shown], [r[2] for r in shown])
         if shown:
@@ -324,16 +345,18 @@ def replay(path, snap=None):
 
 
 def main():
+    global START_VIEW, WINDOW
     ap = argparse.ArgumentParser()
     ap.add_argument("--replay", help="저장된 회차 CSV 를 다시 그린다")
     ap.add_argument("--no-save", action="store_true", help="실시간이지만 회차 저장 안 함")
+    ap.add_argument("--window", type=float, default=WINDOW, help="보이는 시간 폭 [s] (기본 7)")
     ap.add_argument("--view", choices=("full", "half"), default="full",
                     help="시작 화면: full = 그래프만 가득(기본) · half = 오른쪽 절반(RViz 와 나눠 보기)")
     ap.add_argument("--snapshot", nargs=2, metavar=("PNG", "SEC"),
                     help="시험용: SEC 초 뒤 화면을 PNG 로 저장하고 끝낸다")
     a = ap.parse_args()
-    global START_VIEW
     START_VIEW = a.view
+    WINDOW = a.window
     snap = (a.snapshot[0], float(a.snapshot[1])) if a.snapshot else None
     if a.replay:
         return replay(a.replay, snap)

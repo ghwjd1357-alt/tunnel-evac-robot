@@ -5,6 +5,7 @@
     python3 demo_arm.py            # 무장만 한다
     python3 demo_arm.py go         # 무장 → 0.20 m/s 로 출발(스텝 응답). Ctrl+C = 명령 끊기(워치독 시연)
     python3 demo_arm.py go 0.15    # 속도 지정 (상한 0.20)
+    python3 demo_arm.py go 0.20 5  # 5초 달리고 스스로 명령을 끊는다 (Ctrl+C 와 같다 — 워치독이 세운다)
     → go 를 할 때마다 ~/demo_runs/step_<시각>.csv 로 저장 (t, 명령, 실측)
     python3 demo_arm.py off        # 무장 해제
 
@@ -222,9 +223,13 @@ def save_run(node, speed, t_start, t_cut):
     print("💾 저장: %s" % path)
 
 
-def go(node, speed):
-    """speed 로 바퀴를 돌린다. Ctrl+C = 명령 끊기 → 워치독 정지 시간을 잰다."""
-    print("▶ %.2f m/s 주행 명령 중 — Ctrl+C 를 누르면 명령을 끊는다 (0 명령도 안 보낸다)" % speed)
+def go(node, speed, seconds=None):
+    """speed 로 바퀴를 돌린다. Ctrl+C(또는 seconds 초 경과) = 명령 끊기 → 워치독 정지 시간을 잰다."""
+    if seconds:
+        print("▶ %.2f m/s 로 %.1f초 달린 뒤 스스로 명령을 끊는다 (Ctrl+C 로 더 일찍 끊어도 된다)"
+              % (speed, seconds))
+    else:
+        print("▶ %.2f m/s 주행 명령 중 — Ctrl+C 를 누르면 명령을 끊는다 (0 명령도 안 보낸다)" % speed)
     msg = Twist()
     msg.linear.x = float(speed)
     last_print = 0.0
@@ -234,6 +239,8 @@ def go(node, speed):
             node.pub.publish(msg)
             rclpy.spin_once(node, timeout_sec=0.05)
             now = time.monotonic()
+            if seconds and now - t_start >= seconds:
+                break                      # 정해진 시간 — Ctrl+C 와 똑같이 그냥 끊는다
             if node.state() != 2:
                 # E-stop 등으로 무장이 풀렸다 — 더 보내도 펌웨어가 무시하지만 깔끔하게 끝낸다
                 print("\n⏹ 무장이 풀렸다 · " + node.show())
@@ -270,10 +277,16 @@ def main():
         print(__doc__)
         return 2
     speed = SPEED_DEFAULT
+    seconds = None
     if mode == "go" and len(args) > 1:
         speed = float(args[1])
         if not 0.0 < speed <= SPEED_MAX:
             print("❌ 속도는 0 초과 %.2f 이하만 받는다 (Nav2 상한과 같다)" % SPEED_MAX)
+            return 2
+    if mode == "go" and len(args) > 2:
+        seconds = float(args[2])
+        if not 0.5 <= seconds <= 20.0:
+            print("❌ 시간은 0.5~20 초만 받는다")
             return 2
 
     # Ctrl+C 를 rclpy 가 아니라 이 스크립트가 받게 한다 (끊은 뒤에도 /odom 을 계속 읽기 위해)
@@ -292,7 +305,7 @@ def main():
         if not arm(node):
             return 1
         if mode == "go":
-            go(node, speed)
+            go(node, speed, seconds)
         return 0
     finally:
         node.destroy_node()

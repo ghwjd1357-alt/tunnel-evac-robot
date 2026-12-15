@@ -9,9 +9,9 @@
 # 천천히 돌고 출발점으로 돌아온 뒤 → bash ~/demo/map_save.sh  (🔴 이 창을 끄기 전에!)
 source "$(dirname "$0")/env.sh"
 set -u
-if pgrep -af "ros2[ ]launch" >/dev/null; then
+if pgrep -af "ros2[ ]launch tunnel_bringup" >/dev/null; then
   echo "🔴 이미 떠 있는 런치가 있다 — 먼저 그 창에서 Ctrl+C 로 끈다:"
-  pgrep -af "ros2[ ]launch"
+  pgrep -af "ros2[ ]launch tunnel_bringup"
   exit 1
 fi
 if pgrep -af "micro_ros_agent[ ]" >/dev/null; then

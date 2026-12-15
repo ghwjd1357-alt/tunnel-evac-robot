@@ -12,10 +12,16 @@
 source "$(dirname "$0")/env.sh"
 set -u
 
+if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+  echo "🔴 여기는 화면이 없다 (ssh 로 접속한 젯슨 창으로 보인다)."
+  echo "   노트북에서 새 터미널을 열고 (ssh 하지 않은 창, 프롬프트가 minwoo@ 또는 팀원 이름) 다시 실행한다."
+  exit 1
+fi
+
 # 화면 크기를 재서 RViz 를 왼쪽 절반에 놓는다 (그래프 창은 스스로 오른쪽 절반으로 간다)
 read -r SW SH < <(python3 -c "import tkinter as t; r=t.Tk(); print(r.winfo_screenwidth(), r.winfo_screenheight()); r.destroy()")
 cfg="$RUNS_DIR/.demo_view.rviz"
-sed -e "s/__W__/$((SW / 2))/" -e "s/__H__/$((SH - 80))/" -e "s/__X__/0/" -e "s/__Y__/0/" \
+sed -e "s/__W__/$((SW / 2))/" -e "s/__H__/$((SH - 80))/" -e "s/__X__/0/" -e "s/__Y__/0/" -e "s/__S__/$((SW / 2 / 8))/" \
   "$DEMO_DIR/demo.rviz" > "$cfg"
 
 echo "▶ 젯슨 토픽이 보이는지 확인 (5초)..."

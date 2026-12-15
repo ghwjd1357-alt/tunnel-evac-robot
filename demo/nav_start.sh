@@ -12,9 +12,9 @@ base="$MAP_DIR/$MAP_NAME"
 for ext in posegraph data; do
   [ -s "$base.$ext" ] || { echo "🔴 지도 $base.$ext 가 없다 — map_save.sh 먼저"; exit 1; }
 done
-if pgrep -af "ros2[ ]launch" >/dev/null; then
+if pgrep -af "ros2[ ]launch tunnel_bringup" >/dev/null; then
   echo "🔴 이미 떠 있는 런치가 있다 — 먼저 그 창에서 Ctrl+C 로 끈다:"
-  pgrep -af "ros2[ ]launch"
+  pgrep -af "ros2[ ]launch tunnel_bringup"
   exit 1
 fi
 if pgrep -af "micro_ros_agent[ ]" >/dev/null; then
@@ -26,6 +26,9 @@ if [ "${1:-}" = "wide" ]; then
   params="$DEMO_DIR/nav2_wide.yaml"     # 절대 경로를 주면 런치가 그대로 쓴다
   echo "ℹ 예비 설정(여유 반경 0.5 m)으로 켠다"
 fi
-echo "▶ 주행 스택 시작 — 지도 $base · Nav2 설정 $params"
+echo "▶ 주행 스택 시작 — 지도 $base · Nav2 설정 $params · 위치추정 slam_demo.yaml(루프 닫기 끔)"
 echo "  끝까지 뜨는 데 1~2분. 마지막에 Nav2 준비 완료 문구가 보이면 된다"
-exec ros2 launch tunnel_bringup real_bringup.launch.py map_file:="$base" nav2_params:="$params"
+# 위치추정 = 루프 닫기를 끈 시연용 설정 (12-15 복귀 중 1.8 m 점프 대책 — slam_demo.yaml 머리말)
+exec ros2 launch tunnel_bringup real_bringup.launch.py map_file:="$base" nav2_params:="$params" \
+  slam_params:="$DEMO_DIR/slam_demo.yaml"
+# (12-15 시험: EKF 를 ekf_real_db(방향=IMU)로 바꿔도 왕복 원점 옆 오차가 같았다 → 원래 EKF 유지)
