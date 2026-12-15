@@ -52,7 +52,7 @@ case "${1:-}" in
     trap cleanup EXIT INT TERM
     rviz2 -d "$cfg" --ros-args -p use_sim_time:=true > "$RUNS_DIR/.rviz_replay.log" 2>&1 &
     pids+=($!)
-    python3 "$DEMO_DIR/live_plot.py" --no-save &
+    python3 "$DEMO_DIR/live_plot.py" --no-save --view half &
     pids+=($!)
     sleep 4   # 창이 뜨고 구독이 붙을 시간
     ros2 bag play "$d" --clock

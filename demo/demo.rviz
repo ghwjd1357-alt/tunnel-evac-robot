@@ -33,13 +33,13 @@ Visualization Manager:
     - Alpha: 1
       Buffer Length: 1
       Class: rviz_default_plugins/Path
-      Color: 0; 200; 0
+      Color: 0; 158; 115
       Enabled: true
       Head Diameter: 0.3
       Head Length: 0.2
       Length: 0.3
       Line Style: Billboards
-      Line Width: 0.06
+      Line Width: 0.035
       Name: 계획 경로
       Offset:
         X: 0
@@ -58,7 +58,7 @@ Visualization Manager:
         Reliability Policy: Reliable
         Value: /plan
       Value: true
-    - Alpha: 1
+    - Alpha: 0.7
       Class: rviz_default_plugins/RobotModel
       Collision Enabled: false
       Description File: ""
@@ -86,7 +86,7 @@ Visualization Manager:
       Visual Enabled: true
     - Alpha: 1
       Class: rviz_default_plugins/Polygon
-      Color: 0; 120; 255
+      Color: 0; 114; 178
       Enabled: true
       Name: 로봇 외곽
       Topic:
@@ -106,7 +106,7 @@ Visualization Manager:
       Axis: Z
       Channel Name: intensity
       Class: rviz_default_plugins/LaserScan
-      Color: 255; 40; 40
+      Color: 213; 94; 0
       Color Transformer: FlatColor
       Decay Time: 0
       Enabled: true
@@ -118,9 +118,9 @@ Visualization Manager:
       Name: 라이다
       Position Transformer: XYZ
       Selectable: true
-      Size (Pixels): 3
-      Size (m): 0.06
-      Style: Flat Squares
+      Size (Pixels): 4
+      Size (m): 0.03
+      Style: Points
       Topic:
         Depth: 5
         Durability Policy: Volatile

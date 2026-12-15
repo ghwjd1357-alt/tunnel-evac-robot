@@ -3,6 +3,23 @@
 > 명령은 **한 블록에 한 줄**만 둔다 (붙여넣기가 줄마다 공백을 붙여 쪼개지는 문제 때문).
 > 젯슨 명령은 `ssh` 로 접속한 젯슨 터미널에서, 노트북 명령은 노트북 터미널에서 친다.
 > 🔴 로봇이 움직이는 동안 E-stop 담당이 버튼을 잡고 있는다.
+>
+> **노트북 두 대**: 사용자 노트북 = ssh 로 젯슨에 명령만 친다 (화면은 안 띄운다 — 띄우면 핫스팟 데이터가 두 배).
+> 교수님용 노트북(Ubuntu + ROS 2 Humble) = `demo_view.sh` 로 그래프·RViz 만 보여 준다.
+
+## 00. 교수님용 노트북 준비 (오늘, 학교망에서)
+
+`demo` 폴더를 그 노트북 홈에 복사한다 (USB 또는 저장소 clone 후 `cp -r tunnel-evac-robot/demo ~/`). 그다음 그 노트북에서:
+```
+python3 -c "import rclpy, matplotlib, tkinter; print('ok')"
+```
+```
+which rviz2
+```
+```
+printenv ROS_DOMAIN_ID
+```
+`ROS_DOMAIN_ID` 는 젯슨과 **같아야** 한다 (둘 다 비어 있으면 0 으로 같다). 한글이 깨지면 `sudo apt install fonts-noto-cjk`.
 
 ## 0. 처음 한 번 — 묶음 복사 (노트북)
 
@@ -58,25 +75,27 @@ python3 ~/demo/demo_arm.py
 ```
 bash ~/demo/check.sh watch
 ```
-노트북 — 시연 화면 (왼쪽 RViz · 오른쪽 그래프):
+**교수님용 노트북** — 시연 화면:
 ```
 bash ~/demo/demo_view.sh
 ```
-🔴 화면에 `데이터 없음` 이면 양쪽에서 (IP 는 각자 `hostname -I`):
+그래프 창을 한 번 클릭한 뒤 **`1`** = 그래프만 화면 가득 (장면 3 · 시작 상태) · **`2`** = 왼쪽 RViz + 오른쪽 그래프 (장면 4).
+
+🔴 화면에 `데이터 없음` 이면 젯슨과 교수님용 노트북 **양쪽에서** (IP 는 각자 `hostname -I`):
 ```
-bash ~/demo/peers.sh 젯슨IP 노트북IP
+bash ~/demo/peers.sh 젯슨IP 교수님노트북IP
 ```
 그다음 젯슨 스택·노트북 화면을 **다시 켠다**. 그래도 안 되면 화면 없이 간다.
 
 ## 4. 시연 (젯슨 터미널 3)
 
-**장면 3 — 스텝 응답 → 워치독** (앞 1.5 m 비움):
+**장면 3 — 스텝 응답 → 워치독** (앞 1.5 m 비움 · 교수님 노트북은 `1` 그래프만):
 ```
 python3 ~/demo/demo_arm.py go
 ```
 3초쯤 뒤 **Ctrl+C**. 무장은 유지된다 → 바로 다음 장면.
 
-**장면 4 — 목표 주행 + 사람 피하기** (사람은 복도 **한쪽 벽 가까이**):
+**장면 4 — 목표 주행 + 사람 피하기** (사람은 복도 **한쪽 벽 가까이** · 교수님 노트북 `2` 나눠 보기):
 ```
 bash ~/demo/goal.sh 3
 ```
@@ -93,7 +112,7 @@ bash ~/demo/goal.sh 3
 | 위치추정 멈춤 | 터미널 1 Ctrl+C → 로봇을 테이프 자리로 → `bash ~/demo/nav_start.sh` |
 | 사람을 못 피하고 선다 | 터미널 1 Ctrl+C → `bash ~/demo/nav_start.sh wide` (여유 반경 0.9→0.5 m) |
 
-## 6. 다시 보여 주기 (노트북)
+## 6. 다시 보여 주기 (교수님용 노트북 — `host.conf` 의 젯슨 주소를 먼저 맞춘다)
 
 ```
 bash ~/demo/replay.sh step
@@ -126,4 +145,5 @@ bash ~/demo/replay.sh fetch
 
 출처: 무장 절차 = `docs/REAL_ROBOT_VALUES.md §1-f` · 라이다 재기동 = `src/tunnel_bringup/config/lidar_standalone.yaml` ·
 지도 저장 타입 = `REAL_ROBOT_VALUES §1-l-2` · 사람 31 m 우회 = `REAL_ROBOT_VALUES §1-n-5`.
-노트북 가짜 환경 시험(12-16): 점검 · 무장 · 스텝/워치독 · 회차 저장 · RViz · 다시 보기 · Ctrl+C 종료 확인. **실기 미시험.**
+노트북 가짜 환경 시험(12-16): 점검 · 무장 · 스텝/워치독 · 회차 저장 · RViz · 다시 보기 · Ctrl+C 종료 ·
+화면 크기 일치(1920 · 2560 HiDPI) 확인. **실기 미시험.** 교수님용 노트북·핫스팟 3대 연결도 미시험.

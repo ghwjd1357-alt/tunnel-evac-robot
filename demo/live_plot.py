@@ -16,6 +16,10 @@
     → ~/demo_runs/live_<시각>_<step|nav>.csv 와 .png
     step = 한 가지 속도만 보낸 회차(demo_arm.py go), nav = 그 밖(Nav2 주행)
 
+화면 전환 (그래프 창을 클릭한 뒤 키를 누른다)
+    1   그래프만 화면 가득   (장면 3 스텝 응답·워치독 — 시작할 때 이 상태)
+    2   오른쪽 절반으로     (장면 4 사람 피하기 — 뒤에 있던 RViz 가 왼쪽에 드러난다)
+
 시간은 '노트북이 받은 시각'으로 잰다 — 젯슨과 노트북 시계가 달라도 어긋나지 않는다.
 """
 
@@ -35,7 +39,7 @@ from matplotlib import font_manager                   # noqa: E402
 from matplotlib.animation import FuncAnimation        # noqa: E402
 
 WINDOW = 10.0        # [s] 화면에 보이는 시간 폭
-Y_MIN, Y_MAX = -0.05, 0.25
+Y_MIN, Y_MAX = -0.02, 0.25
 CMD_HOLD = 0.3       # [s] 명령이 이만큼 안 오면 0 으로 본다
 RUN_END = 3.0        # [s] 비영 명령이 이만큼 없으면 회차 끝
 RUNS_DIR = os.path.expanduser("~/demo_runs")
@@ -61,14 +65,27 @@ def korean_font():
     plt.rcParams["axes.unicode_minus"] = False
 
 
-def place_right_half(fig):
-    """창을 화면 오른쪽 절반에 놓는다 (왼쪽은 RViz)."""
+def place(fig, mode):
+    """mode 'full' = 화면 가득(장면 3) · 'half' = 오른쪽 절반(장면 4, 왼쪽은 RViz)."""
     try:
         win = fig.canvas.manager.window
         sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
-        win.wm_geometry("%dx%d+%d+%d" % (sw // 2, sh - 80, sw // 2, 0))
+        if mode == "full":
+            win.wm_geometry("%dx%d+0+0" % (sw, sh - 80))
+            win.lift()
+        else:
+            win.wm_geometry("%dx%d+%d+0" % (sw // 2, sh - 80, sw // 2))
     except Exception:  # noqa: BLE001 — 창 배치는 실패해도 그래프는 뜬다
         pass
+
+
+def bind_keys(fig):
+    def on_key(ev):
+        if ev.key == "1":
+            place(fig, "full")
+        elif ev.key == "2":
+            place(fig, "half")
+    fig.canvas.mpl_connect("key_press_event", on_key)
 
 
 def arm_snapshot(fig, snap):
@@ -86,21 +103,58 @@ def arm_snapshot(fig, snap):
     timer.start()
 
 
+def style_axes(ax, size=14):
+    """깔끔하되 꾸미지 않는다 — 위·오른쪽 테두리 없음, 가로 격자만 옅게, 범례는 위쪽 한 줄."""
+    ax.set_ylim(Y_MIN, Y_MAX)
+    ax.set_xlabel("시간 [s]", fontsize=size)
+    ax.set_ylabel("속도 [m/s]", fontsize=size)
+    ax.tick_params(labelsize=size - 2)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    ax.grid(True, axis="y", color="#DDDDDD", lw=0.8)
+    ax.set_axisbelow(True)
+
+
+START_VIEW = "full"   # --view 로 바꾼다
+
+
+def screen_scale():
+    """화면 폭 1920 px 기준 배율 — 고해상도 노트북에서 글자·선을 그만큼 키운다."""
+    try:
+        import tkinter
+        r = tkinter.Tk()
+        r.withdraw()
+        sw = r.winfo_screenwidth()
+        r.destroy()
+        return max(1.0, sw / 1920.0)
+    except Exception:  # noqa: BLE001
+        return 1.0
+
+
 def make_axes(title):
     korean_font()
-    fig, ax = plt.subplots(figsize=(9, 6))
+    k = screen_scale()
+    plt.rcParams["toolbar"] = "None"          # 아래 도구 막대(확대·저장 아이콘) 없앰
+    fig, ax = plt.subplots(figsize=(10, 6), constrained_layout=True)
+    # Tk 화면 배율을 1 로 고정한다 — 배율이 섞이면 그림이 창보다 커져 오른쪽·아래가 잘린다
+    # (matplotlib 3.5 TkAgg 가 창이 나타날 때 이 값을 읽는다). 대신 글자·선을 k 배로 키운다.
+    try:
+        fig.canvas.get_tk_widget().tk.call("tk", "scaling", 96 / 72)
+    except Exception:  # noqa: BLE001
+        pass
     fig.canvas.manager.set_window_title(title)
-    ax.set_ylim(Y_MIN, Y_MAX)
-    ax.set_xlabel("시간 [s]", fontsize=13)
-    ax.set_ylabel("속도 [m/s]", fontsize=13)
-    ax.grid(True, alpha=0.3)
-    (l_cmd,) = ax.plot([], [], color=C_CMD, lw=3, drawstyle="steps-post", label="명령 (/cmd_vel)")
-    (l_meas,) = ax.plot([], [], color=C_MEAS, lw=2.5, label="실측 (/odom, 엔코더)")
-    ax.legend(loc="upper left", fontsize=12)
+    style_axes(ax, 15 * k)
+    (l_cmd,) = ax.plot([], [], color=C_CMD, lw=2.8 * k, drawstyle="steps-post", label="명령 속도")
+    (l_meas,) = ax.plot([], [], color=C_MEAS, lw=2.4 * k, label="실제 속도 (엔코더)")
+    ax.legend(loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=2, frameon=False,
+              fontsize=14 * k)
     note = ax.text(0.99, 0.97, "", transform=ax.transAxes, ha="right", va="top",
-                   fontsize=13, color="#C00000")
-    place_right_half(fig)
-    return fig, ax, l_cmd, l_meas, note
+                   fontsize=13 * k, color="#C00000")
+    value = ax.text(0.99, 1.02, "", transform=ax.transAxes, ha="right", va="bottom",
+                    fontsize=14 * k, color="#444444")
+    place(fig, START_VIEW)
+    bind_keys(fig)
+    return fig, ax, l_cmd, l_meas, note, value
 
 
 def save_run(rows, kind, title_time):
@@ -112,15 +166,12 @@ def save_run(rows, kind, title_time):
         w.writerow(["t", "cmd", "measured"])
         for t, c, m in rows:
             w.writerow(["%.3f" % t, "%.3f" % c, "%.4f" % m])
-    fig, ax = plt.subplots(figsize=(9, 5))
-    ax.plot([r[0] for r in rows], [r[1] for r in rows], color=C_CMD, lw=3,
-            drawstyle="steps-post", label="명령")
-    ax.plot([r[0] for r in rows], [r[2] for r in rows], color=C_MEAS, lw=2.5, label="실측")
-    ax.set_ylim(Y_MIN, Y_MAX)
-    ax.set_xlabel("시간 [s]")
-    ax.set_ylabel("속도 [m/s]")
-    ax.grid(True, alpha=0.3)
-    ax.legend(loc="upper left")
+    fig, ax = plt.subplots(figsize=(9, 4.5), constrained_layout=True)
+    style_axes(ax, 12)
+    ax.plot([r[0] for r in rows], [r[1] for r in rows], color=C_CMD, lw=2.4,
+            drawstyle="steps-post", label="명령 속도")
+    ax.plot([r[0] for r in rows], [r[2] for r in rows], color=C_MEAS, lw=2.0, label="실제 속도 (엔코더)")
+    ax.legend(loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=2, frameon=False, fontsize=12)
     fig.savefig(base + ".png", dpi=120, bbox_inches="tight")
     plt.close(fig)
     print("💾 회차 저장: %s.csv / .png" % base, flush=True)
@@ -201,7 +252,7 @@ class Live:
             save_run(rows, kind, time.strftime("%H%M%S"))
 
     def run(self, snap=None):
-        fig, ax, l_cmd, l_meas, note = make_axes("명령 vs 실측 속도 (실시간)")
+        fig, ax, l_cmd, l_meas, note, value = make_axes("명령 vs 실제 속도")
         arm_snapshot(fig, snap)
 
         def update(_):
@@ -222,10 +273,12 @@ class Live:
             ax.set_xlim(-WINDOW, 0)
             if last_meas is None or now - last_meas > 2.0:
                 note.set_text("데이터 없음 — 젯슨 연결 확인 (핫스팟 · peers.sh)")
+                value.set_text("")
             else:
                 note.set_text("")
+                value.set_text("명령 %.2f  ·  실제 %.2f m/s" % (cmdline[-1][1], meas[-1][1] if meas else 0.0))
             self.maybe_finish_run()
-            return l_cmd, l_meas, note
+            return l_cmd, l_meas, note, value
 
         anim = FuncAnimation(fig, update, interval=50, blit=False)  # noqa: F841
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -248,7 +301,7 @@ def replay(path, snap=None):
         print("빈 파일: %s" % path)
         return 1
     name = os.path.basename(path)
-    fig, ax, l_cmd, l_meas, note = make_axes("다시 보기 — %s" % name)
+    fig, ax, l_cmd, l_meas, note, value = make_axes("다시 보기 — %s" % name)
     t_first, t_last = rows[0][0], rows[-1][0]
     ax.set_xlim(t_first, max(t_last, t_first + WINDOW))
     note.set_text("다시 보기: %s" % name)
@@ -261,7 +314,9 @@ def replay(path, snap=None):
         shown = [r for r in rows if r[0] <= t_now]
         l_cmd.set_data([r[0] for r in shown], [r[1] for r in shown])
         l_meas.set_data([r[0] for r in shown], [r[2] for r in shown])
-        return l_cmd, l_meas
+        if shown:
+            value.set_text("명령 %.2f  ·  실제 %.2f m/s" % (shown[-1][1], shown[-1][2]))
+        return l_cmd, l_meas, value
 
     anim = FuncAnimation(fig, update, interval=50, blit=False)  # noqa: F841
     plt.show()
@@ -272,9 +327,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--replay", help="저장된 회차 CSV 를 다시 그린다")
     ap.add_argument("--no-save", action="store_true", help="실시간이지만 회차 저장 안 함")
+    ap.add_argument("--view", choices=("full", "half"), default="full",
+                    help="시작 화면: full = 그래프만 가득(기본) · half = 오른쪽 절반(RViz 와 나눠 보기)")
     ap.add_argument("--snapshot", nargs=2, metavar=("PNG", "SEC"),
                     help="시험용: SEC 초 뒤 화면을 PNG 로 저장하고 끝낸다")
     a = ap.parse_args()
+    global START_VIEW
+    START_VIEW = a.view
     snap = (a.snapshot[0], float(a.snapshot[1])) if a.snapshot else None
     if a.replay:
         return replay(a.replay, snap)

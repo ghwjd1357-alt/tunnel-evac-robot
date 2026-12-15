@@ -4,6 +4,10 @@
 #   bash ~/demo/demo_view.sh       (노트북에서. 젯슨 스택이 떠 있어야 데이터가 온다)
 #   끝낼 때는 이 창에서 Ctrl+C — 두 창이 같이 닫힌다.
 #
+# 화면 전환 — 그래프 창을 한 번 클릭한 뒤:
+#   1  그래프만 화면 가득   (장면 3 스텝 응답·워치독 — 시작할 때 이 상태)
+#   2  왼쪽 RViz + 오른쪽 그래프   (장면 4 사람 피하기)
+#
 # 그래프는 회차마다 ~/demo_runs/live_<시각>_<step|nav>.csv/.png 로 자동 저장된다.
 source "$(dirname "$0")/env.sh"
 set -u
@@ -29,5 +33,5 @@ rviz2 -d "$cfg" > "$RUNS_DIR/.rviz.log" 2>&1 &
 pids+=($!)
 python3 "$DEMO_DIR/live_plot.py" "$@" &
 pids+=($!)
-echo "▶ 화면 두 개를 띄웠다. 끝내려면 이 창에서 Ctrl+C"
+echo "▶ 화면을 띄웠다 — 그래프 창 클릭 후 [1] 그래프만 · [2] RViz 와 나눠 보기 · 끝내려면 이 창에서 Ctrl+C"
 wait
