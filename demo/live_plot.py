@@ -38,7 +38,7 @@ import matplotlib.pyplot as plt                       # noqa: E402
 from matplotlib import font_manager                   # noqa: E402
 from matplotlib.animation import FuncAnimation        # noqa: E402
 
-WINDOW = 7.0         # [s] 화면에 보이는 시간 폭 (--window 로 바꾼다). 0 = 출발 명령 순간
+WINDOW = 20.0        # [s] 화면에 보이는 시간 폭 (--window 로 바꾼다). 0 = 출발 명령 순간
 PRE = 2.0            # [s] 출발 전 이만큼 먼저 보여 준다 (왼쪽 끝 = -2초) — 계단이 화면 안쪽에서 보이게
 Y_MIN, Y_MAX = -0.02, 0.25
 CMD_HOLD = 0.12      # [s] 명령이 이만큼 안 오면 0 으로 본다 (명령은 초당 20번 · 0.3 이면 끊긴 순간보다 늦게 그려져 워치독 지연이 짧아 보였다)

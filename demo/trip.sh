@@ -9,6 +9,8 @@
 source "$(dirname "$0")/env.sh"
 state="$RUNS_DIR/trip_state"
 [ "${1:-}" = "new" ] && rm -f "$state"
+# 10분 넘은 기록은 지난 회차 것이다 (12-15 왕복 도중 노트북이 꺼져 at2 가 남을 수 있었다) → 처음부터
+[ -n "$(find "$state" -mmin +10 2>/dev/null)" ] && { echo "ℹ 오래된 진행 기록은 무시하고 처음부터 간다"; rm -f "$state"; }
 [ "$(cat "$state" 2>/dev/null)" = "home" ] && rm -f "$state"     # 지난 왕복이 끝났으면 새로 시작
 
 leg() {   # $1 = 지점 이름 · $2 = 성공하면 남길 상태
