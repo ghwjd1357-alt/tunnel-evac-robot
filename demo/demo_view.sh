@@ -19,9 +19,11 @@ if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
 fi
 
 # 화면 크기를 재서 RViz 를 왼쪽 절반에 놓는다 (그래프 창은 스스로 오른쪽 절반으로 간다)
+# 지도 그림 = 저장해 둔 깨끗한 지도 (map_bg.py 머리말). 파일이 없거나 MAP_TOPIC=/map 이면 젯슨의 실시간 지도
+MAP_TOPIC="${MAP_TOPIC:-/map_bg}"; [ -s "$DEMO_DIR/map_bg/room.pgm" ] || MAP_TOPIC=/map
 read -r SW SH < <(python3 -c "import tkinter as t; r=t.Tk(); print(r.winfo_screenwidth(), r.winfo_screenheight()); r.destroy()")
 cfg="$RUNS_DIR/.demo_view.rviz"
-sed -e "s/__W__/$((SW / 2))/" -e "s/__H__/$((SH - 80))/" -e "s/__X__/0/" -e "s/__Y__/0/" -e "s/__S__/$(((SH - 80) / 12))/" \
+sed -e "s/__W__/$((SW / 2))/" -e "s/__H__/$((SH - 80))/" -e "s|__MAP__|$MAP_TOPIC|" -e "s/__X__/0/" -e "s/__Y__/0/" -e "s/__S__/$(((SH - 80) / 12))/" \
   "$DEMO_DIR/demo.rviz" > "$cfg"
 
 echo "▶ 젯슨 토픽이 보이는지 확인 (5초)..."
@@ -35,6 +37,7 @@ fi
 pids=()
 cleanup() { kill "${pids[@]}" 2>/dev/null; wait 2>/dev/null; }
 trap cleanup EXIT INT TERM
+if [ "$MAP_TOPIC" = "/map_bg" ]; then python3 "$DEMO_DIR/map_bg.py" & pids+=($!); fi
 rviz2 -d "$cfg" > "$RUNS_DIR/.rviz.log" 2>&1 &
 pids+=($!)
 python3 "$DEMO_DIR/live_plot.py" "$@" &

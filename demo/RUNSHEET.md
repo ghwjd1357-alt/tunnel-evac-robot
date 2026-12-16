@@ -46,6 +46,13 @@ bash ~/demo/trip.sh new
 - 사람 앞에서 섬 → 시연에서는 **사람이 서 있다가 비켜 주면 다시 가는 것**으로 보여 준다.
 - 사람 쪽으로 붙음 → E-stop. 시연에서는 사람 없이 왕복만 한다.
 
+끝나면 노트북으로 이번 주행 기록을 가져온다 (장면 4 가 안 될 때 `bash ~/demo/replay.sh nav` 로 재생):
+```
+mkdir -p ~/demo_runs/jetson && scp -r "hanhan@jetson.local:$(ssh hanhan@jetson.local 'ls -dt ~/demo_runs/nav_*/ | head -1')" ~/demo_runs/jetson/
+```
+화면의 지도는 저장해 둔 그림(`map_bg/`)이다. 복도 지도를 새로 만들었으면 `MAP_TOPIC=/map bash ~/demo/demo_view.sh` 로 띄운다.
+돌아오는 길에 주황 점이 벽에서 조금 벗어나 보이는 것은 위치 오차다(원점에서 옆으로 약 0.5 m).
+
 ## 10:45 마지막 준비 (🔴 여기서부터 고치지 않는다)
 로봇을 테이프로 옮기고 터미널 1 을 Ctrl+C → `nav_start.sh wide` → Teensy 전원 → 무장:
 ```
