@@ -56,7 +56,7 @@ mkdir -p ~/demo_runs/jetson && scp -r "hanhan@jetson.local:$(ssh hanhan@jetson.l
 돌아오는 길에 주황 점이 벽에서 조금 벗어나 보이는 것은 위치 오차다(원점에서 옆으로 약 0.5 m).
 
 ## 10:45 마지막 준비 (🔴 여기서부터 고치지 않는다)
-로봇을 테이프로 옮기고 터미널 1 을 Ctrl+C → `nav_start.sh wide` (10:25 에 정했으면 `wide fix`) → Teensy 전원 → 무장:
+로봇을 테이프로 옮기고 터미널 1 을 Ctrl+C → `nav_start.sh wide fix` → Teensy 전원 → 무장:
 ```
 python3 ~/demo/demo_arm.py
 ```
