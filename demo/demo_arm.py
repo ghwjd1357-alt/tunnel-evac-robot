@@ -7,6 +7,7 @@
     python3 demo_arm.py go 0.15    # 속도 지정 (상한 0.20)
     python3 demo_arm.py go 0.20 5  # 5초 달리고 스스로 명령을 끊는다 (Ctrl+C 와 같다 — 워치독이 세운다)
     → go 를 할 때마다 ~/demo_runs/step_<시각>.csv 로 저장 (t, 명령, 실측)
+    python3 demo_arm.py go 0.20 15 --hold   # 위와 같지만 자이로로 방향을 잡으며 곧게 간다
     python3 demo_arm.py off        # 무장 해제
 
 무장 4단계 (정본 = docs/REAL_ROBOT_VALUES.md §1-f · 펌웨어 rearm_gate.h)
@@ -39,9 +40,13 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import Bool
 from std_srvs.srv import SetBool
+from tf2_msgs.msg import TFMessage
 
 SPEED_DEFAULT = 0.20   # [m/s] 시연 기본 속도 (사용자 12-16 — Nav2 주행 최고 속도와 같다)
 SPEED_MAX = 0.20       # [m/s] Nav2 nav2_params_real_db.yaml max_velocity 와 같은 상한 — 이보다 빠르게는 안 보낸다
+HOLD_GAIN = 1.0        # [1/s] 방향 보정 세기 — 1도 틀어지면 초당 1도로 되돌린다
+HOLD_MAX = 0.10        # [rad/s] 방향 보정 상한 (약 6도/초) — 이보다 세게는 안 돌린다
+HOLD_STALE = 0.3       # [s] 방향 값이 이보다 오래되면 보정을 멈추고 직진 명령만 보낸다
 RUNS_DIR = os.path.expanduser("~/demo_runs")
 ODOM_WHEEL_BASE = 0.859  # [m] 펌웨어 ODOM_WHEEL_BASE 와 같은 값 (왼쪽/오른쪽 거리 풀기용)
 
@@ -63,6 +68,7 @@ class DemoArm(Node):
         self.estop = None      # 마지막 /estop/state (true = 눌림)
         self.odom = []         # (시각, 실제 속도) — 화면 표시·CSV 용 (펌웨어 필터를 거쳐 조금 늦다)
         self.pose = []         # (시각, x, y, yaw) — 정지 시간·왼쪽/오른쪽 비교용 (필터 없음)
+        self.head = None       # (시각, 방향[rad]) — EKF 가 자이로로 구한 odom→base_footprint
         self.create_subscription(Vector3, "/drive/diag", self._diag, qos_profile_sensor_data)
         self.create_subscription(Bool, "/drive/enabled", self._en, qos_profile_sensor_data)
         self.create_subscription(Bool, "/estop/state", self._estop, qos_profile_sensor_data)
@@ -84,6 +90,18 @@ class DemoArm(Node):
         p = m.pose.pose
         self.pose.append((now, p.position.x, p.position.y,
                           2.0 * math.atan2(p.orientation.z, p.orientation.w)))
+
+    def _tf(self, m):
+        for t in m.transforms:
+            if t.header.frame_id == "odom" and t.child_frame_id == "base_footprint":
+                r = t.transform.rotation
+                self.head = (time.monotonic(), 2.0 * math.atan2(r.z, r.w))
+
+    def head_error(self, target):
+        """목표 방향에서 틀어진 각도 [rad] (+ = 왼쪽). 값이 없거나 오래됐으면 None."""
+        if self.head is None or time.monotonic() - self.head[0] > HOLD_STALE:
+            return None
+        return math.atan2(math.sin(self.head[1] - target), math.cos(self.head[1] - target))
 
     # ── 도우미 ──
     def state(self):
@@ -223,7 +241,7 @@ def save_run(node, speed, t_start, t_cut):
     print("💾 저장: %s" % path)
 
 
-def go(node, speed, seconds=None):
+def go(node, speed, seconds=None, hold=False):
     """speed 로 바퀴를 돌린다. Ctrl+C(또는 seconds 초 경과) = 명령 끊기 → 워치독 정지 시간을 잰다."""
     if seconds:
         print("▶ %.2f m/s 로 %.1f초 달린 뒤 스스로 명령을 끊는다 (Ctrl+C 로 더 일찍 끊어도 된다)"
@@ -233,11 +251,30 @@ def go(node, speed, seconds=None):
     msg = Twist()
     msg.linear.x = float(speed)
     last_print = 0.0
+    target = None
+    worst = 0.0
+    if hold:
+        # 보정할 때만 /tf 를 받는다 (늘 받으면 spin_once 가 일찍 끝나 보통 step.sh 의 명령 간격까지 바뀐다)
+        node.create_subscription(TFMessage, "/tf", node._tf, qos_profile_sensor_data)
+        if not node.wait_for(lambda: node.head is not None, 3.0):
+            print("❌ 방향 값(/tf odom→base_footprint)이 안 온다 → 주행 스택이 떠 있어야 한다. 출발 안 함")
+            return
+        target = node.head[1]              # 출발할 때 보던 방향을 끝까지 지킨다
+        print("🧭 방향 보정 켬 — 출발 방향을 자이로로 지킨다")
     t_start = time.monotonic()
     try:
         while True:
+            if hold:
+                err = node.head_error(target)
+                # 왼쪽(+)으로 틀어졌으면 오른쪽(-)으로 돌린다
+                msg.angular.z = 0.0 if err is None else max(-HOLD_MAX, min(HOLD_MAX, -HOLD_GAIN * err))
+                worst = max(worst, abs(err or 0.0))
             node.pub.publish(msg)
-            rclpy.spin_once(node, timeout_sec=0.05)
+            if hold:
+                # /tf 가 자주 와서 spin_once 하나로는 명령이 너무 빨리 나간다 → 0.05초를 채운다
+                node.pump(0.05)
+            else:
+                rclpy.spin_once(node, timeout_sec=0.05)
             now = time.monotonic()
             if seconds and now - t_start >= seconds:
                 break                      # 정해진 시간 — Ctrl+C 와 똑같이 그냥 끊는다
@@ -262,6 +299,10 @@ def go(node, speed, seconds=None):
         print("🔴 2초가 지나도 멈췄다고 볼 수 없다 → E-stop!")
     else:
         print("✅ 끊은 뒤 %.2f 초에 정지 (워치독 0.5초 + 바퀴가 서는 시간)" % stopped)
+    if hold:
+        err = node.head_error(target)
+        print("🧭 출발 방향에서: 달리는 중 최대 %.1f도 · 멈춘 뒤 %s" % (
+            math.degrees(worst), "값 없음" if err is None else "%+.1f도 (+왼쪽)" % math.degrees(err)))
     left, right = side_distance(node.pose, t_start, t_cut)
     print("   간 거리: 왼쪽 %.2f m · 오른쪽 %.2f m" % (left, right))
     if max(left, right) > 0.2 and min(left, right) < 0.8 * max(left, right):
@@ -271,7 +312,8 @@ def go(node, speed, seconds=None):
 
 
 def main():
-    args = sys.argv[1:]
+    args = [a for a in sys.argv[1:] if a != "--hold"]
+    hold = "--hold" in sys.argv[1:]
     mode = args[0] if args else "arm"
     if mode not in ("arm", "go", "off"):
         print(__doc__)
@@ -305,7 +347,7 @@ def main():
         if not arm(node):
             return 1
         if mode == "go":
-            go(node, speed, seconds)
+            go(node, speed, seconds, hold)
         return 0
     finally:
         node.destroy_node()

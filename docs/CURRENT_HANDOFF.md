@@ -26,7 +26,7 @@
 - 🔴 **12-17 아침 이어받기 (새 세션용 · 사용자가 "켰어" 하면 시작)** — 순서 정본 = `demo/RUNSHEET.md`, 대사·명령 카드 = 진행표 artifact(§102 에 링크)
   1. `ssh hanhan@jetson.local` 확인(안 되면 USB-C `192.168.55.1`) → `demo/` 최신 파일 복사. 🔴 12-16 에 바뀐 파일은 **젯슨에 아직 없다**: `nav_start.sh`(`fix` 옵션) · `slam_fix.yaml` · `stop.sh`/`stop.py` · `trip.sh`(10분 지난 기록 무시) · `demo/RUNSHEET.md`.
   2. 사용자가 로봇을 테이프에 놓고 창 1 에서 `nav_start.sh wide fix` + Teensy 전원 재인가(15초 정지). Claude 는 ssh 로 `check.sh` · 위치(map→base) · 무장(`/drive/diag` z=2)을 읽어 확인한다.
-  3. `step.sh`(왼/오 거리 비슷 = 엔코더 정상, 12-15 는 2.95/2.99) → `trip.sh new` 리허설. 주행 명령은 **사용자가 직접 치거나 "보내/ㄱㄱ" 라고 한 때만** Claude 가 ssh 로 친다. 시작 전 앞이 비었는지·E-stop 을 묻는다.
+  3. `step_straight.sh`(12-17 확정 — 자이로 방향 보정, 펌웨어 그대로. 예비 = `step.sh`) (왼/오 거리 비슷 = 엔코더 정상, 12-15 는 2.95/2.99) → `trip.sh new` 리허설. 주행 명령은 **사용자가 직접 치거나 "보내/ㄱㄱ" 라고 한 때만** Claude 가 ssh 로 친다. 시작 전 앞이 비었는지·E-stop 을 묻는다.
   4. 10:25 판정 — map→odom 이 한 번에 0.3 m 넘게 안 튀고 테이프 20 cm 안이면 `fix` 유지. 아니면 `fix` 를 빼고 재기동(왕복 성공 이력 있음). 10:45 이후 변경 금지.
   - 실물 미시험: `fix` · `stop.sh` · 배경 지도 화면(`map_bg.py`). 리허설에서 한 번씩 해 본다.
   - 펌웨어를 되돌려야 하면(비권장): 젯슨에서 agent 를 끄고 `teensy_loader_cli --mcu=TEENSY41 -w -v ~/fw/<파일>.hex` 를 띄운 뒤 `stty -F /dev/ttyACM0 134`. 첫 시도는 늘 쓰기 오류 → 같은 loader 명령 한 번 더(12-15 세 번 모두). E-stop 누른 채.
