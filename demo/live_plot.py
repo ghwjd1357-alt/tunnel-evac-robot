@@ -42,6 +42,7 @@ WINDOW = 20.0        # [s] 화면에 보이는 시간 폭 (--window 로 바꾼�
 PRE = 2.0            # [s] 출발 전 이만큼 먼저 보여 준다 (왼쪽 끝 = -2초) — 계단이 화면 안쪽에서 보이게
 Y_MIN, Y_MAX = -0.02, 0.25
 CMD_HOLD = 0.12      # [s] 명령이 이만큼 안 오면 0 으로 본다 (명령은 초당 20번 · 0.3 이면 끊긴 순간보다 늦게 그려져 워치독 지연이 짧아 보였다)
+LATE = 0.45          # [s] 명령 사이가 이보다 짧으면 무선이 늦은 것으로 보고 이어 그린다 (12-17 핫스팟에서 0 으로 톱니처럼 보였다)
 RUN_END = 3.0        # [s] 비영 명령이 이만큼 없으면 회차 끝
 RUNS_DIR = os.path.expanduser("~/demo_runs")
 C_CMD, C_MEAS = "#E69F00", "#0072B2"   # 주황 · 파랑 (색약도 구분되는 Okabe-Ito)
@@ -232,12 +233,23 @@ class Live:
             self.meas.append((time.monotonic(), m.twist.twist.linear.x))
 
     def cmd_at(self, t, times=None):
-        """시각 t 의 명령 (CMD_HOLD 넘게 안 왔으면 0). times = self.cmd 의 시각 목록(속도용)."""
+        """시각 t 의 명령. times = self.cmd 의 시각 목록(속도용).
+
+        무선이 잠깐 늦은 것(다음 명령이 LATE 안에 옴)은 그대로 이어 그리고,
+        정말 끊긴 것(다음 명령이 없음)만 마지막 명령 + CMD_HOLD 에서 0 으로 내린다.
+        """
         if times is None:
             times = [c[0] for c in self.cmd]
         i = bisect.bisect_right(times, t) - 1
-        if i < 0 or t - times[i] > CMD_HOLD:
+        if i < 0:
             return 0.0
+        if t - times[i] > CMD_HOLD:
+            if i + 1 < len(times):
+                late = times[i + 1] - times[i] <= LATE           # 늦게라도 왔다 = 끊긴 게 아니다
+            else:
+                late = time.monotonic() - times[i] <= LATE       # 아직 모른다 — 잠깐 기다려 본다
+            if not late:
+                return 0.0
         return self.cmd[i][1]
 
     def maybe_finish_run(self):
